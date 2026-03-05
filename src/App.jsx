@@ -8,12 +8,25 @@ const EMPTY_PRICES = {
 
 const PRICE_QUERIES = {
   'Douglas Fir': {
-    '2x4': 'Lowe\'s 2-in x 4-in x 8-ft #2 Douglas Fir Kiln-Dried Lumber price',
-    '2x6': 'Lowe\'s 2-in x 6-in x 8-ft Douglas Fir Lumber price'
+    '2x4': [
+      'Lowe\'s 2-in x 4-in x 8-ft #2 Douglas Fir Kiln-Dried Lumber price',
+      'Lowe\'s 2x4x8 Douglas Fir lumber price'
+    ],
+    '2x6': [
+      'Lowe\'s 2-in x 6-in x 8-ft Douglas Fir Lumber price',
+      'Lowe\'s 2-in x 6-in x 8-ft #2 Better Douglas Fir Green Lumber price',
+      'Lowe\'s 2x6x8 Douglas Fir lumber price'
+    ]
   },
   'Redwood': {
-    '2x4': 'Lowe\'s 2-in x 4-in x 8-ft Redwood lumber price',
-    '2x6': 'Lowe\'s 2-in x 6-in x 8-ft Redwood lumber price'
+    '2x4': [
+      'Lowe\'s 2-in x 4-in x 8-ft Redwood lumber price',
+      'Lowe\'s 2x4x8 Redwood lumber price'
+    ],
+    '2x6': [
+      'Lowe\'s 2-in x 6-in x 8-ft Redwood lumber price',
+      'Lowe\'s 2x6x8 Redwood lumber price'
+    ]
   }
 };
 
@@ -64,6 +77,23 @@ export default function App() {
     }
     const payload = await response.json();
     return parsePriceValue(payload?.price);
+  };
+
+  const fetchSerpPriceWithFallback = async (queries) => {
+    const queryList = Array.isArray(queries) ? queries : [queries];
+
+    for (const query of queryList) {
+      try {
+        const price = await fetchSerpPrice(query);
+        if (price !== null) {
+          return price;
+        }
+      } catch {
+        // Try the next query phrase.
+      }
+    }
+
+    return null;
   };
 
   // Helper: Greedy packing algorithm to calculate minimum 8ft (96") boards needed
@@ -117,8 +147,8 @@ export default function App() {
     try {
       const queries = PRICE_QUERIES[woodType];
       [price2x4, price2x6] = await Promise.all([
-        fetchSerpPrice(queries['2x4']),
-        fetchSerpPrice(queries['2x6'])
+        fetchSerpPriceWithFallback(queries['2x4']),
+        fetchSerpPriceWithFallback(queries['2x6'])
       ]);
 
       setApiPrices((prev) => ({
@@ -175,13 +205,27 @@ export default function App() {
     // Long rails are cut short to accommodate end caps (1.5" x 2 = 3")
     for (let i = 0; i < 4; i++) cuts2x4.push(lInches - 3);
 
-    // 2. Vertical Slats (14 total: 3 per short side, 4 per long side)
+    // 2. Vertical Slats (Logic matching actual physical build)
+    let numVerticalBoards = 14; // Default
+    if (lengthFt === 6 && widthFt === 2) {
+      numVerticalBoards = 10;
+    } else if (lengthFt === 6 && (widthFt === 3 || widthFt === 4)) {
+      numVerticalBoards = 12;
+    } else if (lengthFt === 8 && (widthFt === 3 || widthFt === 4)) {
+      numVerticalBoards = 14;
+    } else {
+      // Fallback for custom undefined sizes: rough perimeter estimation
+      const perimeter = (lengthFt * 2) + (widthFt * 2);
+      numVerticalBoards = Math.max(8, Math.floor(perimeter * 0.6));
+    }
+
     const slatHeight = hInches - railThicknessTotal;
-    for (let i = 0; i < 14; i++) cuts2x4.push(slatHeight);
+    for (let i = 0; i < numVerticalBoards; i++) cuts2x4.push(slatHeight);
 
     // 3. Interior Bracing
     const numBraces = topTrim ? 1 : 2; // 1 bottom brace if trim, 2 braces if no trim
-    for (let i = 0; i < numBraces; i++) cuts2x4.push(wInches); // Brace spans the width
+    const braceLength = wInches - 3; // Braces sit inside the long rails (1.5" thick each)
+    for (let i = 0; i < numBraces; i++) cuts2x4.push(braceLength);
 
     // 4. Top Trim (2x6)
     if (topTrim) {

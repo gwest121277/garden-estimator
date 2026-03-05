@@ -55,6 +55,10 @@ export default defineConfig(({ mode }) => {
               const parsedCandidates = results
                 .map((item) => {
                   const title = String(item?.title || '').toLowerCase()
+                  const normalizedTitle = title
+                    .replace(/×/g, 'x')
+                    .replace(/\s+/g, ' ')
+                    .trim()
                   const source = String(item?.source || '').toLowerCase()
                   const extracted = item?.extracted_price
                   const parsed = typeof extracted === 'number'
@@ -65,13 +69,36 @@ export default defineConfig(({ mode }) => {
                     return null
                   }
 
+                  const has2x6 = /\b2\s*(?:-?\s*in(?:ch(?:es)?)?)?\s*x\s*6\s*(?:-?\s*in(?:ch(?:es)?)?)?\b|\b2x6\b/.test(normalizedTitle)
+                  const has2x4 = /\b2\s*(?:-?\s*in(?:ch(?:es)?)?)?\s*x\s*4\s*(?:-?\s*in(?:ch(?:es)?)?)?\b|\b2x4\b/.test(normalizedTitle)
+                  const has8ft = /\b8\s*(?:-?\s*ft|\s*foot|\s*feet|')\b|\bx\s*8\b/.test(normalizedTitle)
+                  const has10ft = /\b10\s*(?:-?\s*ft|\s*foot|\s*feet|')\b|\bx\s*10\b/.test(normalizedTitle)
+                  const hasThinBoard = /\b5\s*\/\s*8\b|\b3\s*\/\s*4\b|\b1\s*\/\s*2\b/.test(normalizedTitle)
+                  const hasRedwood = normalizedTitle.includes('redwood')
+                  const hasDouglasOrFir = normalizedTitle.includes('douglas') || /\bfir\b/.test(normalizedTitle)
+
+                  if (wantsRedwood && !hasRedwood) {
+                    return null
+                  }
+                  if (wantsDouglas && hasRedwood) {
+                    return null
+                  }
+
                   let score = 0
-                  if (source.includes('lowes') || source.includes('lowe\'s')) score += 6
-                  if (wants2x6 && (title.includes('2x6') || title.includes('2 in x 6') || title.includes('2" x 6"'))) score += 5
-                  if (wants2x4 && (title.includes('2x4') || title.includes('2 in x 4') || title.includes('2" x 4"'))) score += 5
-                  if (title.includes('8') || title.includes('8 ft') || title.includes('8\'')) score += 2
-                  if (wantsRedwood && title.includes('redwood')) score += 2
-                  if (wantsDouglas && (title.includes('douglas') || title.includes('fir'))) score += 2
+                  if (source.includes('lowes') || source.includes('lowe\'s')) score += 10
+                  if (wants2x6) {
+                    if (has2x6) score += 8
+                    if (has2x4) score -= 8
+                  }
+                  if (wants2x4) {
+                    if (has2x4) score += 8
+                    if (has2x6) score -= 8
+                  }
+                  if (has8ft) score += 6
+                  if (has10ft) score -= 10
+                  if (hasThinBoard) score -= 8
+                  if (wantsRedwood && hasRedwood) score += 4
+                  if (wantsDouglas && hasDouglasOrFir) score += 4
                   if (wantsKilnDried && title.includes('kiln')) score += 3
                   if (wantsNumber2 && (title.includes('#2') || title.includes('no. 2') || title.includes('number 2') || title.includes('2 better') || title.includes('2&better'))) score += 2
 
