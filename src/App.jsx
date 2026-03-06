@@ -30,6 +30,15 @@ const PRICE_QUERIES = {
   }
 };
 
+const METAL_DATA = {
+  url: 'https://www.lowes.com/pd/Gibraltar-Building-Products-8-ft-Corrugated-Galvanized-Steel-31-Gauge-Roof-Panel/5014838033',
+  fixedPrice: 20.53,
+  queries: [
+    'Lowe\'s 8-ft Corrugated Galvanized Steel 31-Gauge Roof Panel price',
+    'Lowe\'s Gibraltar 8 ft corrugated galvanized steel roof panel price'
+  ]
+};
+
 export default function App() {
   // Form State
   const [qty, setQty] = useState(1);
@@ -38,6 +47,15 @@ export default function App() {
   const [widthFt, setWidthFt] = useState(4);
   const [heightIn, setHeightIn] = useState(24);
   const [topTrim, setTopTrim] = useState(true);
+  const [trimBoardQty, setTrimBoardQty] = useState('');
+  const [metalQty, setMetalQty] = useState(0);
+
+  // Additional manual costs
+  const [fixedCost, setFixedCost] = useState(0);
+  const [marketingCost, setMarketingCost] = useState(0);
+  const [laborCost, setLaborCost] = useState(0);
+  const [addonsCost, setAddonsCost] = useState(0);
+  const [deliveryCost, setDeliveryCost] = useState(0);
 
   // Results State
   const [isCalculating, setIsCalculating] = useState(false);
@@ -46,6 +64,7 @@ export default function App() {
 
   // Price State (API-driven display)
   const [apiPrices, setApiPrices] = useState(EMPTY_PRICES);
+  const [metalPrice, setMetalPrice] = useState(METAL_DATA.fixedPrice);
   const [isLoadingPrices, setIsLoadingPrices] = useState(false);
   const [priceSource, setPriceSource] = useState('Click Estimate to load live prices');
 
@@ -143,24 +162,27 @@ export default function App() {
 
     let price2x4 = null;
     let price2x6 = null;
+    const priceMetal = METAL_DATA.fixedPrice;
 
     try {
       const queries = PRICE_QUERIES[woodType];
       [price2x4, price2x6] = await Promise.all([
         fetchSerpPriceWithFallback(queries['2x4']),
-        fetchSerpPriceWithFallback(queries['2x6'])
+        topTrim ? fetchSerpPriceWithFallback(queries['2x6']) : Promise.resolve(null)
       ]);
 
       setApiPrices((prev) => ({
         ...prev,
         [woodType]: {
           '2x4': price2x4,
-          '2x6': price2x6
+          '2x6': topTrim ? price2x6 : null
         }
       }));
+      setMetalPrice(priceMetal);
 
-      if (price2x4 !== null && price2x6 !== null) {
-        setPriceSource('SerpAPI (Google Shopping)');
+      const hasWoodPrice = price2x4 !== null && (!topTrim || price2x6 !== null);
+      if (hasWoodPrice) {
+        setPriceSource('SerpAPI (Google Shopping) + fixed metal product price');
       } else {
         setPriceSource('No price found from API');
       }
@@ -169,14 +191,16 @@ export default function App() {
         ...prev,
         [woodType]: { '2x4': null, '2x6': null }
       }));
+      setMetalPrice(METAL_DATA.fixedPrice);
       setPriceSource('Could not load prices from API');
     } finally {
       setIsLoadingPrices(false);
     }
 
     const resolvedPrice2x4 = price2x4 !== null ? price2x4 : apiPrices[woodType]['2x4'];
-    const resolvedPrice2x6 = price2x6 !== null ? price2x6 : apiPrices[woodType]['2x6'];
-    const readyToEstimate = resolvedPrice2x4 !== null && (!topTrim || resolvedPrice2x6 !== null);
+    const resolvedPrice2x6 = topTrim ? (price2x6 !== null ? price2x6 : apiPrices[woodType]['2x6']) : null;
+    const resolvedMetalPrice = priceMetal;
+    const readyToEstimate = resolvedPrice2x4 !== null && resolvedMetalPrice !== null && (!topTrim || resolvedPrice2x6 !== null);
     if (!readyToEstimate) {
       setCalcStatus('Missing live price data. Try Estimate again.');
       setIsCalculating(false);
@@ -239,7 +263,9 @@ export default function App() {
     const boards2x6PerBed = topTrim ? packBoards(cuts2x6) : 0;
 
     const total2x4 = boards2x4PerBed * qty;
-    const total2x6 = boards2x6PerBed * qty;
+    const total2x6Calculated = boards2x6PerBed * qty;
+    const parsedTrimBoardQty = trimBoardQty === '' ? null : Math.max(0, parseInt(trimBoardQty, 10) || 0);
+    const total2x6 = topTrim ? (parsedTrimBoardQty ?? total2x6Calculated) : 0;
 
     // --- SIMULATED STORE INVENTORY FETCH ---
     setCalcStatus('Querying primary store: Lincoln CA Lowe\'s...');
@@ -260,25 +286,63 @@ export default function App() {
 
     // --- PRICING MATH ---
     const price2x4Value = parseFloat(resolvedPrice2x4) || 0;
-    const price2x6Value = parseFloat(resolvedPrice2x6) || 0;
+    const price2x6Value = topTrim ? (parseFloat(resolvedPrice2x6) || 0) : 0;
+    const metalPriceValue = parseFloat(resolvedMetalPrice) || 0;
     const urls = LUMBER_DATA[woodType];
 
     const cost2x4 = total2x4 * price2x4Value;
-    const cost2x6 = total2x6 * price2x6Value;
+    const cost2x6 = topTrim ? total2x6 * price2x6Value : 0;
+    const costMetal = Math.max(0, metalQty) * metalPriceValue;
 
-    const subtotal = cost2x4 + cost2x6;
-    const taxRate = 0.0775; // 7.75%
-    const tax = subtotal * taxRate;
-    const total = subtotal + tax;
+    const fixedCostBase = parseFloat(fixedCost) || 0;
+    const marketingCostBase = parseFloat(marketingCost) || 0;
+    const laborCostBase = parseFloat(laborCost) || 0;
+    const addonsCostBase = parseFloat(addonsCost) || 0;
+    const deliveryCostValue = parseFloat(deliveryCost) || 0;
+
+    const fixedCostTotal = fixedCostBase * qty;
+    const marketingCostTotal = marketingCostBase;
+    const laborCostTotal = laborCostBase * qty;
+    const addonsCostTotal = addonsCostBase * qty;
+
+    const totalManualCosts =
+      fixedCostTotal +
+      marketingCostTotal +
+      laborCostTotal +
+      addonsCostTotal +
+      deliveryCostValue;
+
+    const woodTotal = cost2x4 + cost2x6;
+    const preTaxTotal = woodTotal + costMetal + totalManualCosts;
+    const taxRate = 0.0775;
+    const tax = preTaxTotal * taxRate;
+    const total = preTaxTotal + tax;
 
     setResults({
       total2x4,
       total2x6,
+      total2x6Calculated,
+      metalQty: Math.max(0, metalQty),
       price2x4: price2x4Value,
       price2x6: price2x6Value,
+      metalPrice: metalPriceValue,
       url2x4: urls.url2x4,
       url2x6: urls.url2x6,
-      subtotal,
+      metalUrl: METAL_DATA.url,
+      woodTotal,
+      costMetal,
+      fixedCostBase,
+      marketingCostBase,
+      laborCostBase,
+      addonsCostBase,
+      fixedCostTotal,
+      marketingCostTotal,
+      laborCostTotal,
+      addonsCostTotal,
+      deliveryCost: deliveryCostValue,
+      totalManualCosts,
+      preTaxTotal,
+      taxRate,
       tax,
       total,
       storeUsed
@@ -370,7 +434,7 @@ export default function App() {
               {/* Current Prices From API */}
               <div className="pt-4 border-t border-stone-100">
                 <div className="flex justify-between items-end mb-3">
-                  <h3 className="text-sm font-semibold text-stone-700 uppercase tracking-wider">Current {woodType} Prices</h3>
+                  <h3 className="text-sm font-semibold text-stone-700 uppercase tracking-wider">Current {woodType} and Metal Prices</h3>
                   <span className="text-xs text-stone-500">{priceSource}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
@@ -396,11 +460,39 @@ export default function App() {
                       </div>
                       <input
                         type="text"
-                        value={isLoadingPrices ? 'Loading...' : apiPrices[woodType]['2x6'] === null ? '' : apiPrices[woodType]['2x6'].toFixed(2)}
+                        value={topTrim ? (isLoadingPrices ? 'Loading...' : apiPrices[woodType]['2x6'] === null ? '' : apiPrices[woodType]['2x6'].toFixed(2)) : ''}
+                        readOnly
+                        className={`w-full pl-8 px-3 py-2 border border-stone-300 rounded-md ${topTrim ? 'bg-stone-100 text-stone-700' : 'bg-stone-50 text-stone-400'}`}
+                      />
+                    </div>
+                    {!topTrim && <p className="text-xs text-stone-400 mt-1">Top trim off, price not fetched</p>}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Metal Qty (8ft Panels)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={metalQty}
+                      onChange={e => setMetalQty(Math.max(0, parseInt(e.target.value) || 0))}
+                      className="w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Metal 8ft Price ($)</label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                        <DollarSign size={14} className="text-stone-400" />
+                      </div>
+                      <input
+                        type="text"
+                        value={isLoadingPrices ? 'Loading...' : metalPrice === null ? '' : metalPrice.toFixed(2)}
                         readOnly
                         className="w-full pl-8 px-3 py-2 border border-stone-300 rounded-md bg-stone-100 text-stone-700"
                       />
                     </div>
+                    <a href={METAL_DATA.url} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1 mt-1">
+                      View Metal Item <ExternalLink size={10} />
+                    </a>
                   </div>
                 </div>
               </div>
@@ -423,6 +515,48 @@ export default function App() {
                     <span className="text-xs text-stone-500">Adds an overhang cap to the top frame</span>
                   </div>
                 </label>
+
+                {topTrim && (
+                  <div className="mt-4">
+                    <label className="block text-xs font-medium text-stone-500 mb-1">2x6x8 Quantity (Override)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={trimBoardQty}
+                      onChange={e => setTrimBoardQty(e.target.value)}
+                      placeholder="Leave blank to use auto-calculated quantity"
+                      className="w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none"
+                    />
+                    <p className="text-xs text-stone-400 mt-1">If blank, the app uses the calculated 2x6 quantity.</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Manual Expenses */}
+              <div className="pt-4 border-t border-stone-100">
+                <h3 className="text-sm font-semibold text-stone-700 uppercase tracking-wider mb-3">Other Expenses</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Fixed Cost ($)</label>
+                    <input type="number" step="0.01" min="0" value={fixedCost} onChange={e => setFixedCost(e.target.value)} className="no-spinner w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Marketing ($)</label>
+                    <input type="number" step="0.01" min="0" value={marketingCost} onChange={e => setMarketingCost(e.target.value)} className="no-spinner w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Labor ($)</label>
+                    <input type="number" step="0.01" min="0" value={laborCost} onChange={e => setLaborCost(e.target.value)} className="no-spinner w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Add-ons ($)</label>
+                    <input type="number" step="0.01" min="0" value={addonsCost} onChange={e => setAddonsCost(e.target.value)} className="no-spinner w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none" />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-xs font-medium text-stone-500 mb-1">Delivery ($)</label>
+                    <input type="number" step="0.01" min="0" value={deliveryCost} onChange={e => setDeliveryCost(e.target.value)} className="no-spinner w-full px-3 py-2 border border-stone-300 rounded-md focus:ring-2 focus:ring-emerald-500 outline-none" />
+                  </div>
+                </div>
               </div>
 
             </div>
@@ -511,6 +645,26 @@ export default function App() {
                       )}
                     </div>
                   </div>
+
+                  {/* Metal Card */}
+                  <div className="bg-stone-50 rounded-lg p-4 border border-stone-200 flex items-start gap-4 md:col-span-2">
+                    <div className="bg-slate-200 text-slate-700 p-2.5 rounded-md mt-0.5">
+                      <Hammer size={24} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-stone-500 mb-0.5">8ft Corrugated Metal Panels</p>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-2xl font-bold text-stone-800">{results.metalQty}</span>
+                        <span className="text-sm text-stone-500">panels</span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <p className="text-xs text-stone-400">@ ${results.metalPrice.toFixed(2)} /ea</p>
+                        <a href={results.metalUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+                          View Item <ExternalLink size={10} />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="border-t border-stone-200 pt-6">
@@ -528,8 +682,36 @@ export default function App() {
                       </div>
                     )}
                     <div className="flex justify-between items-center text-stone-600 pt-2 border-t border-stone-100">
-                      <span>Subtotal</span>
-                      <span className="font-medium">${results.subtotal.toFixed(2)}</span>
+                      <span>Wood Total</span>
+                      <span className="font-medium">${results.woodTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Metal</span>
+                      <span className="font-medium">${results.costMetal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Fixed Cost x {qty}</span>
+                      <span className="font-medium">${results.fixedCostTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Marketing</span>
+                      <span className="font-medium">${results.marketingCostTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Labor x {qty}</span>
+                      <span className="font-medium">${results.laborCostTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Add-ons x {qty}</span>
+                      <span className="font-medium">${results.addonsCostTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600">
+                      <span>Delivery</span>
+                      <span className="font-medium">${results.deliveryCost.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-stone-600 pt-2 border-t border-stone-100">
+                      <span>Subtotal (Pre-Tax)</span>
+                      <span className="font-medium">${results.preTaxTotal.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between items-center text-stone-600">
                       <span>Tax (7.75%)</span>
